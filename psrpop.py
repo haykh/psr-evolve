@@ -2,6 +2,7 @@ from typing import Callable
 import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
+from scipy.optimize import brentq
 from scipy.spatial.distance import cdist
 from oompy import Constants as c, Units as u, Quantity
 from tqdm import tqdm
@@ -230,7 +231,7 @@ class Pulsars:
         sinth_rnd = np.sqrt(1 - costh_rnd**2)
 
         # random incl_angles
-        incl_angle_rnd = rng.random(number) * np.pi
+        incl_angle_rnd = rng.random(number) * np.pi #arccos(2U-1) (U is rng random number)
 
         spin_periods_sec = []
 
@@ -385,6 +386,53 @@ def Detectable_Radioflux(pulsars: Pulsars, params: dict) -> npt.NDArray[np.bool_
 def Above_Deathline(pulsars: Pulsars, beta: float = 0.05) -> npt.NDArray[np.bool_]:
     """Returns a boolean array indicating which pulsars are above the death line."""
     return pulsars.Pdots >= (1e-15 * beta * pulsars.Ps ** (11 / 4))
+
+
+def Sample_Decay_Times(Bsurf0s: npt.NDArray[np.float64], alpha_d: float = 1.5) -> npt.NDArray[np.float64]:
+    rng = np.random.default_rng()
+    choice = rng.choice(3, size=len(Bsurf0s), p=[0.23, 0.46, 0.31])
+    tau1s_yr = np.array([1.5e5, 3.5e5, 2.5e6])[choice]
+    B1s_G = np.array([1e12, 3e12, 2e13])[choice]
+    return tau1s_yr * (B1s_G / Bsurf0s) ** alpha_d
+
+
+def Inclination_Angles(
+    pulsars: Pulsars, tau_ds: npt.NDArray[np.float64], alpha_d: float = 1.5
+) -> npt.NDArray[np.float64]:
+    k = pulsars.R**6 / (pulsars.I * c.c**3)
+    k_val = (k >> "G^-2 sec").value
+    yr_to_sec = (u.yr >> "sec").value
+
+    flipped = pulsars.incl_angles > np.pi / 2
+    alpha0s = np.where(flipped, np.pi - pulsars.incl_angles, pulsars.incl_angles)
+    alpha0s = np.clip(alpha0s, 1e-6, np.pi / 2)
+    Omega0s = 2 * np.pi / pulsars.P0s
+
+    def f(alphas):
+        return np.log(np.sin(alphas)) + 1 / (2 * np.sin(alphas) ** 2)
+
+    growth = (
+        k_val
+        * Omega0s**2
+        * pulsars.Bsurf0s**2
+        * tau_ds
+        * yr_to_sec
+        * alpha_d
+        / (alpha_d - 2)
+        * ((1 + pulsars.ages / tau_ds) ** (1 - 2 / alpha_d) - 1)
+    )
+    targets = f(alpha0s) + np.cos(alpha0s) ** 4 / np.sin(alpha0s) ** 2 * growth
+
+    alphas = np.zeros(len(alpha0s))
+    for i in range(len(alpha0s)):
+        def difference(alpha):
+            return f(alpha) - targets[i]
+        if abs(difference(alpha0s[i])) < 1e-12:
+            alphas[i] = alpha0s[i]
+        else:
+            alphas[i] = brentq(difference, 1e-8, alpha0s[i])
+
+    return np.where(flipped, np.pi - alphas, alphas)
 
 
 def Simulate_Evolution(
