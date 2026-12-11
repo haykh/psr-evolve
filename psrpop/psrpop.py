@@ -303,6 +303,19 @@ class Pulsars:
         a = np.arcsin(np.sqrt(1 / y))
         return np.where(alpha0 < np.pi / 2, a, np.pi - a)
 
+    def export(self, filename: str):
+        np.savez(
+            filename,
+            position=self.position,
+            velocity=self.velocity,
+            distance=self.distance,
+            surface_magnetic_field=self.surface_magnetic_field,
+            period=self.period,
+            period_derivative=self.period_derivative,
+            spindown_power=self.spindown_power,
+            inclination=self.inclination,
+        )
+
     def plot_ppdot(
         self,
         ax=None,
