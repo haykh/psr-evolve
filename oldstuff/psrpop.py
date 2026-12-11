@@ -1,15 +1,16 @@
-from typing import Callable
+from collections.abc import Callable
+
+import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
+import pygedm
+from oompy import Constants as c
+from oompy import Quantity
+from oompy import Units as u
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 from scipy.spatial.distance import cdist
-from oompy import Constants as c, Units as u, Quantity
 from tqdm import tqdm
-import pygedm
-
-import matplotlib.pyplot as plt
-
 
 CONSTANTS = {
     "sun_position": np.array([-8.5, 0, 0]),
@@ -64,7 +65,7 @@ class Pulsars:
         self.M: Quantity = Quantity(2, "Msun")
         self.R: Quantity = Quantity(11, "km")
         self.I: Quantity = (2 / 5) * self.M * self.R**2
-        
+
         self.dm_interpolator = dm_interpolator
 
     @staticmethod
@@ -121,7 +122,7 @@ class Pulsars:
 
     @property
     def number(self) -> int:
-        return int(len(self.positions))
+        return len(self.positions)
 
     @property
     def distances(self) -> npt.NDArray[np.float64]:
@@ -184,27 +185,31 @@ class Pulsars:
         """Returns the current surface magnetic fields for all pulsars."""
         power = -(self.nbraking - 3) / (2 * (self.nbraking - 1))
         return self.Bsurf0s * (1 + self.ages / self.tau0s) ** power
-    
+
     @property
     def DMs(self) -> npt.NDArray[np.float64]:
-        return np.array([
-            pygedm.dist_to_dm(l * 180 / np.pi, b * 180 / np.pi, d * 1e3)[0].value
-            for l, b, d in zip(self.GalLs, self.GalBs, self.distances)
-        ])
+        return np.array(
+            [
+                pygedm.dist_to_dm(l * 180 / np.pi, b * 180 / np.pi, d * 1e3)[0].value
+                for l, b, d in zip(self.GalLs, self.GalBs, self.distances)
+            ]
+        )
 
     @property
     def Edots(self) -> npt.NDArray[np.float64]:
         """Returns the current spin-down luminosities for all pulsars."""
         return ((4 * c.pi**2 * self.I) >> "erg sec^2").value * self.Pdots / self.Ps**3
-    
+
     @property
     def int_DMs(self) -> npt.NDArray[np.float64] | None:
         if self.dm_interpolator is None:
-            return None 
-        return self.dm_interpolator((self.GalLs * 180/np.pi, self.GalBs * 180/np.pi, self.distances * 1000)) 
+            return None
+        return self.dm_interpolator(
+            (self.GalLs * 180 / np.pi, self.GalBs * 180 / np.pi, self.distances * 1000)
+        )
 
     # PASS DISTRIBUTION FUNCTION FOR R and Z, THEN USE THAT TO SAMPLE
-    def new(self, number: int, params: dict):
+    def new(self, number: float, params: dict):
         number = int(number)
         # R_sun = CONSTANTS["sun_position"][0]
 
@@ -231,7 +236,9 @@ class Pulsars:
         sinth_rnd = np.sqrt(1 - costh_rnd**2)
 
         # random incl_angles
-        incl_angle_rnd = rng.random(number) * np.pi #arccos(2U-1) (U is rng random number)
+        incl_angle_rnd = (
+            rng.random(number) * np.pi
+        )  # arccos(2U-1) (U is rng random number)
 
         spin_periods_sec = []
 
@@ -337,7 +344,7 @@ def Detectable_Radioflux(pulsars: Pulsars, params: dict) -> npt.NDArray[np.bool_
 
     delta_f_ch_Hz = 3e3 * 1e3
     f_Hz = 1.374 * 1e9
-    DM_pc_cm3 = pulsars.int_DMs # use actual pulsarDM instead of basic formula
+    DM_pc_cm3 = pulsars.int_DMs  # use actual pulsarDM instead of basic formula
     if DM_pc_cm3 is None:
         DM_pc_cm3 = pulsars.DMs
     tau_DM_sec = (
@@ -364,12 +371,10 @@ def Detectable_Radioflux(pulsars: Pulsars, params: dict) -> npt.NDArray[np.bool_
         (np.cos(rhos) - np.cos(alphas) * np.cos(xis)) / (np.sin(alphas) * np.sin(xis))
     )
     tilda_w_r = (
-        (
-            (w_r * pulsars.Ps / (2 * np.pi)) ** 2
-            + tau_samp_sec**2
-            + tau_DM_sec**2
-            + tau_scat_sec**2
-        )
+        (w_r * pulsars.Ps / (2 * np.pi)) ** 2
+        + tau_samp_sec**2
+        + tau_DM_sec**2
+        + tau_scat_sec**2
     ) ** 0.5
     params["dummy"]["w_r"] = w_r
     params["dummy"]["w_r_P"] = (w_r * pulsars.Ps / (2 * np.pi)) ** 2
@@ -388,7 +393,9 @@ def Above_Deathline(pulsars: Pulsars, beta: float = 0.05) -> npt.NDArray[np.bool
     return pulsars.Pdots >= (1e-15 * beta * pulsars.Ps ** (11 / 4))
 
 
-def Sample_Decay_Times(Bsurf0s: npt.NDArray[np.float64], alpha_d: float = 1.5) -> npt.NDArray[np.float64]:
+def Sample_Decay_Times(
+    Bsurf0s: npt.NDArray[np.float64], alpha_d: float = 1.5
+) -> npt.NDArray[np.float64]:
     rng = np.random.default_rng()
     choice = rng.choice(3, size=len(Bsurf0s), p=[0.23, 0.46, 0.31])
     tau1s_yr = np.array([1.5e5, 3.5e5, 2.5e6])[choice]
@@ -425,8 +432,10 @@ def Inclination_Angles(
 
     alphas = np.zeros(len(alpha0s))
     for i in range(len(alpha0s)):
+
         def difference(alpha):
             return f(alpha) - targets[i]
+
         if abs(difference(alpha0s[i])) < 1e-12:
             alphas[i] = alpha0s[i]
         else:
